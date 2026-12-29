@@ -1,0 +1,18 @@
+includes:
+	- phpstan-baseline.neon
+	- vendor/phpstan/phpstan-strict-rules/rules.neon
+parameters:
+	reportUnmatchedIgnoredErrors: false
+	level: 5
+	paths:
+		- src
+	bootstrapFiles:
+		- stubs/overworldgen.php
+		- stubs/ThreadSafe.stub.php
+	stubFiles:
+		- vendor/pocketmine/pocketmine-mp/tests/phpstan/stubs/chunkutils2.stub
+		- stubs/ThreadSafe.stub.php
+	ignoreErrors:
+		-
+			identifier: class.notFound
+			message: '#PalettedBlockArray#'

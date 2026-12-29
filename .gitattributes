@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.zip binary
+*.gz binary
+*.phar binary
+*.so binary
+*.dll binary
+*.dylib binary

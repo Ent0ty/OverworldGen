@@ -1,0 +1,17 @@
+# Download and install the "overworldgen" PHP extension from GitHub releases when it is missing.
+# PHP only loads extensions at process start, so after a successful install the server must be restarted once.
+auto-install-extension: true
+
+# GitHub release to download the extension from ("latest" or a tag like "v1.0.0").
+extension-release: "latest"
+
+# Optional GitHub access token (fine-grained PAT with Contents: Read is enough).
+# Needed when the repository is private; the env var GITHUB_TOKEN works as well.
+github-token: ""
+
+# Custom datapack (directory or .zip), e.g. Terralith. Relative paths are resolved against this folder.
+# Leave empty to use the bundled vanilla datapack.
+datapack: ""
+
+# Only used with a custom datapack: add its data on top of the vanilla data.
+layered-over-vanilla: true

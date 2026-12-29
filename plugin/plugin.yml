@@ -1,0 +1,6 @@
+name: OverworldGen
+main: entoty\overworldgen\Main
+version: 1.0.0
+api: 5.0.0
+load: STARTUP
+description: Vanilla Generator

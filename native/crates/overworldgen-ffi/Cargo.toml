@@ -1,0 +1,16 @@
+[package]
+name = "overworldgen-ffi"
+description = "Stable C ABI for overworldgen (PHP FFI, C, ...)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "overworldgen_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+overworldgen = { path = "../overworldgen" }
+serde.workspace = true
+serde_json.workspace = true

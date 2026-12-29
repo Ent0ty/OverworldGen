@@ -1,0 +1,357 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Compile extensions with standard PHP 8.4 ZTS binaries (with headers);
+  # run tests and build the phar with the official Axolotl-PM PHP binaries
+  # (PHP 8.4 ZTS for PM5) -- never with a distro/system PHP.
+  PHP_VERSION: "8.4"
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mock-test:
+    name: Extension Tests (Mock)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Standard PHP 8.4 ZTS binaries ship phpize and headers; the Axolotl-PM
+      # runtime tarball does not. Compile the extension against ZTS here
+      # (API version must stay 20240924, matching the Axolotl runtime).
+      - uses: shivammathur/setup-php@v2
+        env:
+          PHPTS: zts
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          tools: phpize, php-config
+
+      - name: Check PHP API version
+        run: |
+          php -v | head -n 1
+          php-config --phpapi || true
+          php -r 'echo "ZTS: ", PHP_ZTS ? "yes" : "no", PHP_EOL;'
+          php -r 'if (!PHP_ZTS) { fwrite(STDERR, "ERROR: PHP is not ZTS\n"); exit(1); }'
+          api="$(php-config --phpapi)"
+          echo "PHP API version: $api"
+          test "$api" = "20240924"
+
+      - name: Build and test mock
+        env:
+          NO_INTERACTION: "1"
+          REPORT_EXIT_STATUS: "1"
+        run: |
+          cp -r extension /tmp/ext-mock
+          cd /tmp/ext-mock
+          sh tests/mock/build.sh
+          phpize
+          ./configure --with-overworldgen="$PWD/tests/mock" CPPFLAGS="-I$PWD/include"
+          make -j"$(nproc)"
+          make test
+
+  # Rust tests in the dev profile (opt-level 3, no LTO -> much faster than --release)
+  rust-test:
+    name: Rust Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        working-directory: native
+        run: rustup toolchain install --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: test
+
+      - name: Run tests (engine, golden hashes, C ABI header check)
+        working-directory: native
+        run: cargo test --locked --workspace
+
+  native:
+    name: Rust Library
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        working-directory: native
+        run: rustup toolchain install --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: release
+
+      - name: Build
+        working-directory: native
+        run: cargo build --release --locked -p overworldgen-ffi
+
+      - name: Assemble output
+        run: |
+          mkdir -p native-out
+          cp native/target/release/liboverworldgen_ffi.so native-out/
+          ls -lh native-out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-out
+          path: native-out
+          retention-days: 1
+          compression-level: 6
+
+  extension:
+    name: Extension (PHP 8.4 ZTS)
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: native-out
+          path: native-out
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf
+
+      # Standard PHP 8.4 ZTS binaries ship phpize and headers; the Axolotl-PM
+      # runtime tarball does not. Compile the extension against ZTS here
+      # (API version must stay 20240924, matching the Axolotl runtime).
+      - uses: shivammathur/setup-php@v2
+        env:
+          PHPTS: zts
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          tools: phpize, php-config
+
+      - name: Check PHP API version
+        run: |
+          php -v | head -n 1
+          php-config --phpapi || true
+          php -r 'echo "ZTS: ", PHP_ZTS ? "yes" : "no", PHP_EOL;'
+          php -r 'if (!PHP_ZTS) { fwrite(STDERR, "ERROR: PHP is not ZTS\n"); exit(1); }'
+          api="$(php-config --phpapi)"
+          echo "PHP API version: $api"
+          test "$api" = "20240924"
+
+      - name: Build extension (against the real Rust library)
+        working-directory: extension
+        run: |
+          php -r 'if (!PHP_ZTS) { fwrite(STDERR, "PHP is not ZTS\n"); exit(1); }'
+          php -v | head -n 1
+          phpize
+          ./configure --with-overworldgen="$GITHUB_WORKSPACE/native-out" CPPFLAGS="-I$PWD/include"
+          make -j"$(nproc)"
+          ls -lh modules/overworldgen.so
+
+      # Runtime check with the official Axolotl-PM PHP binaries (tarball has
+      # no headers, but the extension is compiled against ZTS/API 20240924
+      # above, so it loads here).
+      - uses: axolotl-pm/setup-php-action@1.0.0
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          install-path: ./bin-php-axolotl
+          pm-version-major: "5"
+
+      - name: Use Axolotl PHP for the smoke test
+        run: |
+          echo "$GITHUB_WORKSPACE/bin-php-axolotl/bin/php7/bin" >> "$GITHUB_PATH"
+          echo "PHP_CONFIG=$GITHUB_WORKSPACE/bin-php-axolotl/bin/php7/bin/php-config" >> "$GITHUB_ENV"
+
+      - name: Smoke test (really generate a chunk)
+        timeout-minutes: 20
+        run: |
+          unzip -q plugin/resources/vanilla-datapack.zip -d "$RUNNER_TEMP/datapack"
+          cat > "$RUNNER_TEMP/smoke.php" <<'PHP'
+          <?php
+          use OverworldGen\Context;
+          $ctx = new Context(getenv('OGEN_CFG'));
+          echo "native: ", Context::version(), " ABI ", Context::abiVersion(), PHP_EOL;
+          echo "palette: ", count($ctx->palette()), " states, hash ", $ctx->paletteHash(), PHP_EOL;
+          $g = $ctx->openGenerator(12345);
+          $blob = $ctx->generate($g, 0, 0);
+          $chunk = Context::decodeChunk($blob);
+          if ($chunk['paletteHash'] !== $ctx->paletteHash()) { fwrite(STDERR, "palette hash mismatch\n"); exit(1); }
+          echo "chunk 0,0: ", count($chunk['sections']), " sections, ", strlen($blob), " bytes", PHP_EOL;
+          $loot = $ctx->lootTables($g, 1, 0);
+          if (count($loot) !== 1 || $loot[0]['table'] !== 'minecraft:chests/ruined_portal' || [$loot[0]['x'], $loot[0]['y'], $loot[0]['z']] !== [17, 13, 2]) {
+              fwrite(STDERR, "unexpected loot tables: " . json_encode($loot) . "\n");
+              exit(1);
+          }
+          echo "loot 1,0: ", json_encode($loot), PHP_EOL;
+          PHP
+          # The plugin zip is the single source of the vanilla datapack; the engine reads it as a directory.
+          export OGEN_CFG="{\"datapack\":{\"type\":\"directory\",\"path\":\"$RUNNER_TEMP/datapack/datapack/minecraft\",\"layered_over_builtin\":false},\"worker_threads\":2}"
+          php -d "extension=$GITHUB_WORKSPACE/extension/modules/overworldgen.so" "$RUNNER_TEMP/smoke.php"
+
+      - name: Package release
+        id: pack
+        run: |
+          PKG="overworldgen-linux-x86_64-php8.4-zts"
+          OUT="$RUNNER_TEMP/$PKG"
+          mkdir -p "$OUT"
+
+          cp extension/modules/overworldgen.so "$OUT/"
+          cp native-out/liboverworldgen_ffi.so "$OUT/"
+          # The library sits next to the extension at runtime (not in the CI workspace path).
+          patchelf --set-rpath '$ORIGIN' "$OUT/overworldgen.so"
+
+          cat > "$OUT/install.sh" <<'SH'
+          #!/usr/bin/env bash
+          # Installs the extension and the library.
+          # Build and install only with the official Axolotl-PM PHP binaries
+          # (https://github.com/axolotl-pm/PHP-Binaries, PHP 8.4 ZTS for PM5) --
+          # never with a distro/system PHP. Run with that php-config:
+          #   PHP_CONFIG=/path/to/bin/php7/bin/php-config ./install.sh
+          set -euo pipefail
+          HERE="$(cd "$(dirname "$0")" && pwd)"
+          PHP_CONFIG="${PHP_CONFIG:-php-config}"
+          EXT_DIR="$($PHP_CONFIG --extension-dir)"
+
+          install -d "$EXT_DIR"
+          install -m 0755 "$HERE/overworldgen.so" "$HERE/liboverworldgen_ffi.so" "$EXT_DIR/"
+
+          echo
+          echo "Installed to: $EXT_DIR"
+          echo "Add to php.ini:  extension=overworldgen"
+          SH
+          chmod +x "$OUT/install.sh"
+
+          echo "dir=$OUT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: overworldgen-extension
+          path: ${{ steps.pack.outputs.dir }}
+          retention-days: 14
+
+  phar:
+    name: PocketMine-Plugin (Phar)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Official Axolotl-PM PHP binaries (axolotl-pm/PHP-Binaries) via setup-php-action.
+      - uses: axolotl-pm/setup-php-action@1.0.0
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          install-path: ./bin-php
+          pm-version-major: "5"
+
+      - name: Use PHP from the Axolotl-PM binaries
+        run: echo "$GITHUB_WORKSPACE/bin-php/bin/php7/bin" >> "$GITHUB_PATH"
+
+      - name: PHP-Lint
+        run: find plugin/src plugin/stubs plugin/tests plugin/build.php -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: Loot tables test
+        run: php plugin/tests/loot_tables_test.php
+
+      - name: Build phar
+        working-directory: plugin
+        run: php -dphar.readonly=0 build.php
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OverworldGen-phar
+          path: plugin/OverworldGen.phar
+          retention-days: 14
+
+  php-check:
+    name: PHP Checks (CS-Fixer, PHPStan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        env:
+          PHPTS: zts
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          tools: composer
+
+      - name: Install Composer dependencies (dev tools + PocketMine for PHPStan only)
+        working-directory: plugin
+        run: composer install --no-interaction --ignore-platform-req=ext-chunkutils2 --ignore-platform-req=ext-crypto --ignore-platform-req=ext-encoding --ignore-platform-req=ext-igbinary --ignore-platform-req=ext-leveldb --ignore-platform-req=ext-morton --ignore-platform-req=ext-pmmpthread --ignore-platform-req=ext-yaml
+
+      - name: PHP-CS-Fixer
+        working-directory: plugin
+        run: composer cs
+
+      - name: PHPStan
+        working-directory: plugin
+        run: composer phpstan
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mock-test, rust-test, extension, phar, php-check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Checkout first: it cleans the workspace, so downloads placed before it would be deleted.
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: overworldgen-extension
+          path: overworldgen-linux-x86_64-php8.4-zts
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: OverworldGen-phar
+          path: dist
+
+      - name: Check changelog and version
+        id: version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ ! -f "changelogs/$VERSION.md" ]; then
+            echo "::error::changelogs/$VERSION.md is missing for tag $GITHUB_REF_NAME. Create the file (see changelogs/README.md), otherwise no release can be published."
+            exit 1
+          fi
+
+      - name: Create release archive
+        run: |
+          PKG=overworldgen-linux-x86_64-php8.4-zts
+          # download-artifact extracts the package contents into $PKG (no nested folder),
+          # Older runs may nest it once more - normalize both shapes.
+          if [ -d "$PKG/$PKG" ]; then mv "$PKG/$PKG"/* "$PKG"/ && rmdir "$PKG/$PKG"; fi
+          if [ ! -f "$PKG/overworldgen.so" ] || [ ! -f "$PKG/liboverworldgen_ffi.so" ]; then
+            echo "::error::Extension artifact incomplete in $PKG, expected: overworldgen.so + liboverworldgen_ffi.so"
+            find "$PKG" -type f | sort
+            exit 1
+          fi
+          chmod +x "$PKG/install.sh"   # artifacts lose the execute bit
+          mkdir -p dist staging
+          rm -rf "staging/$PKG"
+          cp -r "$PKG" "staging/$PKG"
+          tar -czf "dist/$PKG.tar.gz" -C staging "$PKG"
+          (cd dist && sha256sum "$PKG.tar.gz" > "$PKG.tar.gz.sha256")
+          ls -lR dist
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          body_path: changelogs/${{ steps.version.outputs.version }}.md
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/*.phar

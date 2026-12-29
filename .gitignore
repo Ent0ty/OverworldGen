@@ -1,0 +1,12 @@
+/native/target
+*.so
+*.dll
+*.dylib
+.tmpatt/
+/plugin/OverworldGen.phar
+/plugin/vendor/
+/plugin/.php-cs-fixer.cache
+/plugin/phpstan.result.cache
+__pycache__/
+*.pyc
+.investigation/

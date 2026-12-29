@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/overworldgen", "crates/overworldgen-ffi"]
+exclude = ["vendor/chunkgen"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.90"
+
+[workspace.dependencies]
+chunkgen = { path = "vendor/chunkgen" }
+shulkr = { version = "0.1.3", default-features = false }
+shulkr-data = "0.1.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+thiserror = "2.0.19"
+flate2 = "1.1.9"
+rayon = "1.12.0"
+tracing = "0.1.44"
+
+# Profiles match chunkgen: hot paths are unusably slow without optimisation in dev/test.
+[profile.dev]
+opt-level = 3
+codegen-units = 16
+debug = 0
+debug-assertions = false
+overflow-checks = false
+
+# panic = "unwind": the FFI layer catches chunkgen panics; "abort" would kill the host process.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

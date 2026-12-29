@@ -1,0 +1,4 @@
+[toolchain]
+# chunkgen 0.2.0 needs nightly features (portable_simd, const_trait_impl, const_cmp).
+channel = "nightly-2026-07-23"
+components = ["rustfmt", "clippy"]

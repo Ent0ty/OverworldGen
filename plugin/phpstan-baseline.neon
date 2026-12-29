@@ -1,0 +1,139 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Call to static method entoty\\overworldgen\\Config\\GeneratorOptions\:\:isNamespacedKey\(\) with string will always evaluate to true\.$#'
+			identifier: staticMethod.alreadyNarrowedType
+			count: 1
+			path: src/entoty/overworldgen/Config/GeneratorOptions.php
+
+		-
+			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
+			identifier: ternary.shortNotAllowed
+			count: 1
+			path: src/entoty/overworldgen/ExtensionChecker.php
+
+		-
+			message: '#^Parameter &\$values by\-ref type of method entoty\\overworldgen\\Loot\\DeterministicRandom\:\:shuffle\(\) expects list\<mixed\>, non\-empty\-array\<int, mixed\> given\.$#'
+			identifier: parameterByRef.type
+			count: 2
+			path: src/entoty/overworldgen/Loot/DeterministicRandom.php
+
+		-
+			message: '#^Call to function method_exists\(\) with pocketmine\\item\\Item and ''isNull'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/entoty/overworldgen/Loot/ItemResolver.php
+
+		-
+			message: '#^Call to function method_exists\(\) with pocketmine\\item\\Item and ''addEnchantment'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/entoty/overworldgen/Loot/LootTableEvaluator.php
+
+		-
+			message: '#^Call to function method_exists\(\) with pocketmine\\item\\Item and ''setCustomName'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/entoty/overworldgen/Loot/LootTableEvaluator.php
+
+		-
+			message: '#^Call to function method_exists\(\) with pocketmine\\item\\enchantment\\Enchantment and ''getMaxLevel'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/entoty/overworldgen/Loot/LootTableEvaluator.php
+
+		-
+			message: '#^Call to function method_exists\(\) with pocketmine\\item\\enchantment\\StringToEnchantmentParser and ''getKnownAliases'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/entoty/overworldgen/Loot/LootTableEvaluator.php
+
+		-
+			message: '#^Casting to float something that''s already float\.$#'
+			identifier: cast.useless
+			count: 6
+			path: src/entoty/overworldgen/Loot/LootTableEvaluator.php
+
+		-
+			message: '#^Casting to int something that''s already int\.$#'
+			identifier: cast.useless
+			count: 1
+			path: src/entoty/overworldgen/Loot/LootTableEvaluator.php
+
+		-
+			message: '#^Offset ''type'' on array\{type\: string, path\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/entoty/overworldgen/Loot/LootTableRepository.php
+
+		-
+			message: '#^Casting to string something that''s already string\.$#'
+			identifier: cast.useless
+			count: 2
+			path: src/entoty/overworldgen/Mapping/BlockStateMapper.php
+
+		-
+			message: '#^Call to sprintf contains 4 placeholders, 5 values given\.$#'
+			identifier: argument.sprintf
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Casting to string something that''s already string\.$#'
+			identifier: cast.useless
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Method entoty\\overworldgen\\Native\\ExtensionInstaller\:\:expectedPackageName\(\) never returns null so it can be removed from the return type\.$#'
+			identifier: return.unusedType
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Offset ''message'' on array\{type\: int, message\: string, file\: string, line\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Offset 0 on non\-empty\-list\<string\> on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Regex pattern is invalid\: Unknown modifier ''\]'' in pattern\: \#/releases/tag/\(\[\^/"\?\#\]\+\)\#$#'
+			identifier: regexp.pattern
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
+			identifier: ternary.shortNotAllowed
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-empty\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/entoty/overworldgen/Native/ExtensionInstaller.php
+
+		-
+			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
+			identifier: ternary.shortNotAllowed
+			count: 1
+			path: src/entoty/overworldgen/Native/NativeRuntime.php
+
+		-
+			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
+			identifier: ternary.shortNotAllowed
+			count: 1
+			path: src/entoty/overworldgen/Native/VanillaDatapack.php
