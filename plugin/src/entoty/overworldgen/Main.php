@@ -181,7 +181,6 @@ final class Main extends PluginBase
 			$options = GeneratorOptions::defaults();
 			$context = NativeRuntime::context($options->engine);
 			$paletteCount = count($context->palette());
-			$this->metrics?->noteGenerator($options);
 			$log->info("Native engine ready (" . NativeRuntime::describe() . ", " . $paletteCount . " block states)");
 
 			try {

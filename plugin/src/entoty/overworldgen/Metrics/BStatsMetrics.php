@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace entoty\overworldgen\Metrics;
 
 use bStats\PocketmineMp\Metrics as BStats;
-use bStats\PocketmineMp\charts\AdvancedBarChart;
 use bStats\PocketmineMp\charts\AdvancedPie;
 use bStats\PocketmineMp\charts\MultiLineChart;
 use bStats\PocketmineMp\charts\SimpleBarChart;
@@ -13,22 +12,23 @@ use bStats\PocketmineMp\charts\SimplePie;
 use bStats\PocketmineMp\charts\SingleLineChart;
 use entoty\overworldgen\Config\GeneratorOptions;
 use entoty\overworldgen\Native\NativeRuntime;
+use pocketmine\event\Listener;
+use pocketmine\event\world\WorldLoadEvent;
 use pocketmine\plugin\PluginBase;
+use pocketmine\world\generator\InvalidGeneratorOptionsException;
 use function array_key_first;
 use function arsort;
 use function count;
 use function explode;
-use function random_int;
 use function round;
 use function sprintf;
 use const PHP_VERSION;
 
 /** Registers the bStats charts for this plugin. */
-final class BStatsMetrics{
+final class BStatsMetrics implements Listener{
 
 	private const SERVICE_ID = 36365;
 	private const SECONDS_PER_MICROSECOND = 0.000001;
-	private const SAMPLE_SIZE = 10;
 
 	/** @var array<string, int> */
 	private array $presets = [];
@@ -36,6 +36,10 @@ final class BStatsMetrics{
 	private array $dimensions = [];
 	/** @var array<string, int> */
 	private array $stages = [];
+	/** @var array<int, int>|null last delta snapshot, read once per submit */
+	private ?array $pendingCounts = null;
+	private int $pendingOffset = 0;
+	private bool $pendingConsumed = false;
 	private int $selfTestMs = 0;
 	private int $paletteCount = 0;
 	private int $unmappedBlocks = 0;
@@ -46,15 +50,16 @@ final class BStatsMetrics{
 		private readonly PluginBase $plugin,
 		private readonly ThreadSafeStats $stats,
 	){
+		$plugin->getServer()->getPluginManager()->registerEvents($this, $plugin);
 		$bstats = new BStats($plugin, self::SERVICE_ID);
-		$bstats->addCustomChart(new SingleLineChart("generated_chunks", fn() : int => $this->stats->get(ThreadSafeStats::GENERATED)));
-		$bstats->addCustomChart(new SingleLineChart("avg_chunk_generation_ms", fn() : int => $this->avgMs(ThreadSafeStats::CHUNK_TIME_US, ThreadSafeStats::GENERATED)));
-		$bstats->addCustomChart(new SingleLineChart("avg_native_engine_ms", fn() : int => $this->avgMs(ThreadSafeStats::ENGINE_TIME_US, ThreadSafeStats::GENERATED)));
-		$bstats->addCustomChart(new SingleLineChart("avg_chunk_conversion_ms", fn() : int => $this->avgMs(ThreadSafeStats::CONVERT_TIME_US, ThreadSafeStats::GENERATED)));
-		$bstats->addCustomChart(new SingleLineChart("fallback_chunks", fn() : int => $this->stats->get(ThreadSafeStats::FALLBACK)));
-		$bstats->addCustomChart(new SingleLineChart("failed_attempts", fn() : int => $this->stats->get(ThreadSafeStats::FAILED_ATTEMPT)));
-		$bstats->addCustomChart(new SingleLineChart("chunk_retries", fn() : int => $this->stats->get(ThreadSafeStats::RETRIES)));
-		$bstats->addCustomChart(new SingleLineChart("avg_worker_init_ms", fn() : int => $this->avgMs(ThreadSafeStats::INIT_TIME_US, ThreadSafeStats::INIT_COUNT)));
+		$bstats->addCustomChart(new SingleLineChart("generated_chunks", fn() : int => $this->delta(ThreadSafeStats::GENERATED)));
+		$bstats->addCustomChart(new SingleLineChart("avg_chunk_generation_ms", fn() : int => $this->avgDeltaMs(ThreadSafeStats::CHUNK_TIME_US, ThreadSafeStats::GENERATED)));
+		$bstats->addCustomChart(new SingleLineChart("avg_native_engine_ms", fn() : int => $this->avgDeltaMs(ThreadSafeStats::ENGINE_TIME_US, ThreadSafeStats::GENERATED)));
+		$bstats->addCustomChart(new SingleLineChart("avg_chunk_conversion_ms", fn() : int => $this->avgDeltaMs(ThreadSafeStats::CONVERT_TIME_US, ThreadSafeStats::GENERATED)));
+		$bstats->addCustomChart(new SingleLineChart("fallback_chunks", fn() : int => $this->delta(ThreadSafeStats::FALLBACK)));
+		$bstats->addCustomChart(new SingleLineChart("failed_attempts", fn() : int => $this->delta(ThreadSafeStats::FAILED_ATTEMPT)));
+		$bstats->addCustomChart(new SingleLineChart("chunk_retries", fn() : int => $this->delta(ThreadSafeStats::RETRIES)));
+		$bstats->addCustomChart(new SingleLineChart("avg_worker_init_ms", fn() : int => $this->avgDeltaMs(ThreadSafeStats::INIT_TIME_US, ThreadSafeStats::INIT_COUNT)));
 		$bstats->addCustomChart(new SingleLineChart("self_test_ms", fn() : int => $this->selfTestMs));
 		$bstats->addCustomChart(new SingleLineChart("worlds", fn() : int => count($this->plugin->getServer()->getWorldManager()->getWorlds())));
 		$bstats->addCustomChart(new SimplePie("native_engine", fn() : string => $this->nativeReady ? NativeRuntime::describe() : "unavailable"));
@@ -67,18 +72,21 @@ final class BStatsMetrics{
 		$bstats->addCustomChart(new AdvancedPie("fallback_terrain", fn() : array => $this->fallbackTerrains()));
 		$bstats->addCustomChart(new AdvancedPie("presets", fn() : array => $this->presets));
 		$bstats->addCustomChart(new AdvancedPie("dimensions", fn() : array => $this->dimensions));
-		$bstats->addCustomChart(new AdvancedBarChart("chunk_time_samples", fn() : array => $this->chunkSamples()));
 		$bstats->addCustomChart(new MultiLineChart("ms_per_chunk", fn() : array => $this->msPerChunk()));
 		$bstats->addCustomChart(new SimpleBarChart("palette_states", fn() : array => ["block_states" => $this->paletteCount]));
 		$bstats->addCustomChart(new SimpleBarChart("unmapped", fn() : array => ["blocks" => $this->unmappedBlocks, "biomes" => $this->unmappedBiomes]));
 		$bstats->addCustomChart(new SimpleBarChart("online_players", fn() : array => ["players" => count($this->plugin->getServer()->getOnlinePlayers())]));
 	}
 
-	public static function fromGeneratorOptions(?GeneratorOptions $options) : array{
-		if($options === null){
-			return ["preset" => "unknown", "dimension" => "unknown", "stage" => "unknown"];
+	/** Feeds preset/dimension/stage from the worlds that actually load. */
+	public function onWorldLoad(WorldLoadEvent $event) : void{
+		$world = $event->getWorld();
+		try{
+			$options = GeneratorOptions::parse($world->getProvider()->getWorldData()->getGeneratorOptions());
+		}catch(InvalidGeneratorOptionsException){
+			return;
 		}
-		return ["preset" => $options->presetName(), "dimension" => $options->dimension, "stage" => (string) $options->stage];
+		$this->noteGenerator($options);
 	}
 
 	public function noteGenerator(GeneratorOptions $options) : void{
@@ -97,51 +105,63 @@ final class BStatsMetrics{
 		$this->nativeReady = $nativeReady;
 	}
 
-	private function avgMs(int $timeKey, int $countKey) : int{
-		$count = $this->stats->get($countKey);
+	/**
+	 * Reads the stats file once per submit and returns the delta since the
+	 * previous submit. The consumed prefix is trimmed at the start of the
+	 * next submit, once every chart of the previous one has run.
+	 * @return array<int, int>
+	 */
+	private function counts() : array{
+		if($this->pendingCounts !== null){
+			$this->pendingConsumed = true;
+			return $this->pendingCounts;
+		}
+		if($this->pendingOffset > 0 && $this->pendingConsumed){
+			//previous submit is fully collected, its prefix can go now
+			$this->stats->trimToOffset($this->pendingOffset);
+			$this->pendingOffset = 0;
+			$this->pendingConsumed = false;
+		}
+		$snap = $this->stats->snapshotFrom($this->pendingOffset);
+		$this->pendingCounts = $snap["counts"];
+		$this->pendingOffset = $snap["offset"];
+		$this->pendingConsumed = true;
+		return $this->pendingCounts;
+	}
+
+	private function delta(int $key) : int{
+		return $this->counts()[$key] ?? 0;
+	}
+
+	private function avgDeltaMs(int $timeKey, int $countKey) : int{
+		$count = $this->delta($countKey);
 		if($count === 0){
 			return 0;
 		}
-		return (int) round($this->stats->get($timeKey) * self::SECONDS_PER_MICROSECOND / $count);
+		return (int) round($this->delta($timeKey) * self::SECONDS_PER_MICROSECOND / $count);
 	}
 
 	/** @return array<string, int> */
 	private function msPerChunk() : array{
-		$generated = $this->stats->get(ThreadSafeStats::GENERATED);
+		$generated = $this->delta(ThreadSafeStats::GENERATED);
 		if($generated === 0){
 			return [];
 		}
-		$toMs = static fn(int $us) : int => (int) round($us * self::SECONDS_PER_MICROSECOND / $generated);
+		$toMs = fn(int $key) : int => (int) round($this->delta($key) * self::SECONDS_PER_MICROSECOND / $generated);
 		return [
-			"total" => $toMs($this->stats->get(ThreadSafeStats::CHUNK_TIME_US)),
-			"native" => $toMs($this->stats->get(ThreadSafeStats::ENGINE_TIME_US)),
-			"conversion" => $toMs($this->stats->get(ThreadSafeStats::CONVERT_TIME_US)),
+			"total" => $toMs(ThreadSafeStats::CHUNK_TIME_US),
+			"native" => $toMs(ThreadSafeStats::ENGINE_TIME_US),
+			"conversion" => $toMs(ThreadSafeStats::CONVERT_TIME_US),
 		];
 	}
 
-	/** @return array<string, list<int>> */
-	private function chunkSamples() : array{
-		$generated = $this->stats->get(ThreadSafeStats::GENERATED);
-		if($generated === 0){
+	/** @return array<string, int> fallback chunks per fallback terrain mode */
+	private function fallbackTerrains() : array{
+		$fallback = $this->delta(ThreadSafeStats::FALLBACK);
+		if($fallback === 0){
 			return [];
 		}
-		$avg = $this->stats->get(ThreadSafeStats::CHUNK_TIME_US) / $generated;
-		$samples = [];
-		for($i = 0; $i < self::SAMPLE_SIZE; $i++){
-			$samples[] = (int) round($avg * (0.8 + random_int(0, 40) / 100));
-		}
-		return ["chunk_ms" => $samples];
-	}
-
-	/** @return array<string, int> */
-	private function fallbackTerrains() : array{
-		$worlds = $this->plugin->getServer()->getWorldManager()->getWorlds();
-		$out = [];
-		foreach($worlds as $world){
-			$name = $world->getDisplayName();
-			$out[$name] = $this->stats->get(ThreadSafeStats::FALLBACK);
-		}
-		return $out;
+		return ["fallback" => $fallback];
 	}
 
 	private function tps() : string{

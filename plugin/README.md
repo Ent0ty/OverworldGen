@@ -51,12 +51,16 @@ plugin.yml
 resources/config.yml
 src/entoty/overworldgen/
   Main.php                      registration and self-test
+  ExtensionChecker.php          required-extension check at startup
   Config/                       EngineConfig, GeneratorOptions
   Generator/OverworldGenerator.php
   Chunk/                        ChunkConverter, FallbackTerrain
   Mapping/                      BlockStateMapper, BiomeMapper, MappingInspection
   Native/                       EngineLocator, NativeRuntime, VanillaDatapack, ExtensionInstaller
+  Loot/                         LootManager, LootTableRepository, LootTableEvaluator, ItemResolver, LootContext, LootItem, DeterministicRandom
+  Metrics/                      BStatsMetrics, GenerationStats, ThreadSafeStats
   Exception/                    OverworldGenException, ChunkConversionException, NativeUnavailableException
 stubs/overworldgen.php          IDE stub, not loaded at runtime
+stubs/ThreadSafe.stub.php     PHPStan stub for pmmp\\thread\\ThreadSafe
 build.php                       builds the phar
 ```

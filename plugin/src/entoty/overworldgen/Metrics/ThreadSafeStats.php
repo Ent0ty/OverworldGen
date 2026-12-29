@@ -12,9 +12,13 @@ use function fgets;
 use function file_put_contents;
 use function flock;
 use function fopen;
+use function fseek;
+use function fstat;
+use function ftell;
 use function fwrite;
 use function is_file;
 use function is_resource;
+use function stream_get_contents;
 use function trim;
 use const LOCK_EX;
 use const LOCK_UN;
@@ -23,6 +27,11 @@ use const LOCK_UN;
  * File-backed counters shared between generator workers and the main thread.
  * Static properties are thread-local in PocketMine workers, so a shared
  * counter has to live outside the thread's memory.
+ *
+ * Readers track a byte offset instead of summing the whole file: snapshotFrom()
+ * reads only the lines appended since the last offset. trimToOffset() must be
+ * called with the offset of the snapshot that just got consumed, otherwise
+ * lines appended in between would be lost or counted twice.
  */
 final class ThreadSafeStats extends ThreadSafe{
 
@@ -54,16 +63,24 @@ final class ThreadSafeStats extends ThreadSafe{
 		$this->append($key . " " . $amount . "\n");
 	}
 
-	/** @return array<int, int> */
-	public function snapshot() : array{
+	/**
+	 * Reads only the lines appended after $offset.
+	 * @return array{counts: array<int, int>, offset: int}
+	 */
+	public function snapshotFrom(int $offset) : array{
 		if($this->path === "" || !is_file($this->path)){
-			return [];
+			return ["counts" => [], "offset" => 0];
 		}
 		$handle = @fopen($this->path, "r");
 		if($handle === false){
-			return [];
+			return ["counts" => [], "offset" => $offset];
 		}
 		flock($handle, LOCK_EX);
+		$size = fstat($handle)["size"] ?? 0;
+		if($offset > $size){
+			$offset = 0;
+		}
+		fseek($handle, $offset);
 		$counts = [];
 		while(($line = fgets($handle)) !== false){
 			$parts = explode(" ", trim($line));
@@ -73,9 +90,15 @@ final class ThreadSafeStats extends ThreadSafe{
 			$key = (int) $parts[0];
 			$counts[$key] = ($counts[$key] ?? 0) + (int) $parts[1];
 		}
+		$end = ftell($handle);
 		flock($handle, LOCK_UN);
 		fclose($handle);
-		return $counts;
+		return ["counts" => $counts, "offset" => $end === false ? $offset : $end];
+	}
+
+	/** @return array<int, int> */
+	public function snapshot() : array{
+		return $this->snapshotFrom(0)["counts"];
 	}
 
 	public function get(int $key) : int{
@@ -89,6 +112,43 @@ final class ThreadSafeStats extends ThreadSafe{
 		}
 	}
 
+	/**
+	 * Drops every line before $offset. Lines appended after $offset stay in
+	 * the file, so concurrent worker writes are never lost.
+	 */
+	public function trimToOffset(int $offset) : void{
+		if($this->path === "" || $offset <= 0 || !is_file($this->path)){
+			return;
+		}
+		$read = @fopen($this->path, "r");
+		if($read === false){
+			return;
+		}
+		flock($read, LOCK_EX);
+		$size = fstat($read)["size"] ?? 0;
+		if($offset >= $size){
+			flock($read, LOCK_UN);
+			fclose($read);
+			$this->reset();
+			return;
+		}
+		fseek($read, $offset);
+		$rest = stream_get_contents($read);
+		flock($read, LOCK_UN);
+		fclose($read);
+		if($rest === false || $rest === ""){
+			return;
+		}
+		$write = @fopen($this->path, "w");
+		if($write === false){
+			return;
+		}
+		flock($write, LOCK_EX);
+		fwrite($write, $rest);
+		flock($write, LOCK_UN);
+		fclose($write);
+	}
+
 	private function append(string $line) : void{
 		$handle = @fopen($this->path, "a");
 		if($handle === false || !is_resource($handle)){
@@ -99,4 +159,5 @@ final class ThreadSafeStats extends ThreadSafe{
 		flock($handle, LOCK_UN);
 		fclose($handle);
 	}
+
 }
